@@ -1,6 +1,6 @@
 # Book: Domain-Driven Design (Eric Evans)
 
-> **Scope:** notes on Part I, *Putting the Domain Model to Work* (Chapters 1–4). These chapters are about the *philosophy* of modeling — why a model matters, how a team builds one together, and how it binds to code. The well-known tactical patterns (Entities, Value Objects, Aggregates, Repositories, Factories) and strategic patterns (Bounded Context, Context Map) come in later chapters and aren't covered here yet.
+> **Scope:** notes on Part I, *Putting the Domain Model to Work* (Chapters 1–4), plus Chapter 6, *The Life Cycle of a Domain Object* (Aggregates, Factories, Repositories) from Part II. Chapters 1–4 are about the *philosophy* of modeling — why a model matters, how a team builds one together, and how it binds to code. Chapter 6 is the first tactical chapter covered here (§5). Chapter 5 (Entities, Value Objects, Services, Modules) and the strategic patterns (Bounded Context, Context Map) aren't covered yet.
 
 The central thesis of these chapters: **the heart of software for a complex domain is a *model* — a rigorously selected, organized abstraction of domain knowledge — and the model's value comes entirely from how tightly it is bound to a shared language and to the running code.** A model that lives only in a diagram, or only in an analyst's head, is worthless. Three moves make modeling effective:
 
@@ -167,9 +167,262 @@ Evans is careful here: putting all the logic directly in the UI (data-bound form
 
 ---
 
+## 5. The Life Cycle of a Domain Object — Aggregates, Factories, Repositories
+
+Chapter 6 shifts from *what the model is* to *how model objects live*: they get created, they change state while holding relationships to other objects, they get persisted and reconstituted, and eventually they are deleted or archived. Two problems appear along the way — **keeping integrity** through all those changes, and **not letting the life-cycle plumbing swamp the model**. Three patterns address them:
+
+| Pattern | Life-cycle stage | Job |
+| :--- | :--- | :--- |
+| **Aggregate** | The whole life | Draw the boundary within which consistency is guaranteed. |
+| **Factory** | Beginning | Create (or reconstitute) a complex object/Aggregate in a valid state. |
+| **Repository** | Middle and end | Find, retrieve and store whole Aggregates; hide the persistence mechanism. |
+
+### Aggregates — a boundary of consistency
+
+> An AGGREGATE is a cluster of associated objects that we treat as a unit for the purpose of data changes. Each AGGREGATE has a root and a boundary.
+
+An Aggregate isn't a database table or a TypeScript class — it is a **consistency boundary**. Three ideas define it:
+
+1. **Aggregate Root.** One Entity is the single entry point to the cluster (e.g. `Order`). Nothing outside the boundary may hold a direct reference to internal objects; the root hands out only transient references or copies.
+2. **Invariants.** Business rules that must *always* be true (*"an order total cannot exceed $10,000"*, *"a line item needs a positive quantity"*). Rules *within* an Aggregate are enforced at the end of every transaction; rules that span Aggregates may be eventually consistent.
+3. **Transaction boundary.** Changes to any part of the Aggregate are saved or rejected as one atomic unit.
+
+> Cluster the ENTITIES and VALUE OBJECTS into AGGREGATES and define boundaries around each. Choose one ENTITY to be the root of each AGGREGATE, and control all access to the objects inside the boundary through the root.
+
+> Invariants, which are consistency rules that must be maintained whenever data changes, will involve relationships between members of the AGGREGATE. Any rule that spans AGGREGATES will not be expected to be up-to-date at all times. [...] But the invariants applied within an AGGREGATE will be enforced with the completion of each transaction.
+
+#### DDD Aggregate vs. TypeORM Entity
+
+The two are routinely confused. A TypeORM `@Entity()` is a data-mapper class bound to a table; a DDD Aggregate encapsulates **business logic and state mutations**. Here is a pure domain Aggregate Root (`Order`) and its child Value Object (`OrderLineItem`) — no ORM decorators, and it enforces its own invariants:
+
+```ts
+// Value Object (immutable)
+export class OrderLineItem {
+  constructor(
+    public readonly productId: string,
+    public readonly unitPrice: number,
+    public readonly quantity: number
+  ) {
+    if (quantity <= 0) {
+      throw new Error("Line item quantity must be greater than zero.");
+    }
+  }
+
+  get subtotal(): number {
+    return this.unitPrice * this.quantity;
+  }
+}
+
+type OrderStatus = 'DRAFT' | 'SUBMITTED' | 'CANCELLED';
+
+// Aggregate Root
+export class Order {
+  private _items: OrderLineItem[] = [];
+  private _status: OrderStatus = 'DRAFT';
+
+  constructor(
+    public readonly id: string,
+    public readonly customerId: string
+  ) {}
+
+  // Only a read-only view leaves the boundary — outsiders can't mutate the internals
+  get items(): ReadonlyArray<OrderLineItem> {
+    return this._items;
+  }
+
+  get status(): OrderStatus {
+    return this._status;
+  }
+
+  get totalAmount(): number {
+    return this._items.reduce((sum, item) => sum + item.subtotal, 0);
+  }
+
+  // Business action that maintains the Aggregate's invariants
+  public addLineItem(productId: string, unitPrice: number, quantity: number): void {
+    if (this._status !== 'DRAFT') {
+      throw new Error("Cannot add items to an order that is no longer in DRAFT state.");
+    }
+
+    const newItem = new OrderLineItem(productId, unitPrice, quantity);
+    this._items.push(newItem);
+
+    // Invariant: max order limit
+    if (this.totalAmount > 10000) {
+      this._items.pop(); // revert
+      throw new Error("Order total cannot exceed $10,000 in a single order.");
+    }
+  }
+
+  public submit(): void {
+    if (this._items.length === 0) {
+      throw new Error("Cannot submit an empty order.");
+    }
+    this._status = 'SUBMITTED';
+  }
+}
+```
+
+Note what's absent: there is no `OrderLineItemRepository`, no `setStatus()`, no public `items` array. The line items are reachable *only* through `Order`, and the only way to change them is through a business action whose name comes from the Ubiquitous Language (§2).
+
+→ This is where the philosophy of Part I becomes a concrete rule:
+- **Beck, *Classes Protect Invariants* / *Hide Data, Expose Behavior*:** the Aggregate *is* the invariant-protecting class, scaled up from one object to a cluster. `order.addLineItem(...)` instead of `order.items.push(...)` is exactly his `user.suspend()` over `user.updateStatus(1)`.
+- **Ousterhout §5, *Information Hiding* / deep modules:** the root is a **narrow interface** (a handful of business actions) over a **deep implementation** (the rules, the children, the state machine). Letting outsiders reference `OrderLineItem` directly is *information leakage* (§1.1) — every caller now has to know the rules too.
+- **Ousterhout §6, *make illegal states unrepresentable*:** a `SUBMITTED` order with zero items simply cannot be constructed through the public surface.
+
+### Factories — the beginning of the life cycle
+
+> Shift the responsibility for creating instances of complex objects and AGGREGATES to a separate object, which may itself have no responsibility in the domain model but is still part of the domain design. Provide an interface that encapsulates all complex assembly and that does not require the client to reference the concrete classes of the objects being instantiated. Create entire AGGREGATES as a piece, enforcing their invariants.
+
+> Each creation method is atomic and enforces all invariants of the created object or AGGREGATE.
+
+Two requirements: the creation method is **atomic** (you get a valid object or an error, never a half-built one), and it **doesn't expose concrete classes** the client shouldn't know about. A factory can be a standalone class, a static method on the root, or a method on another Aggregate (`customer.placeOrder()`).
+
+```ts
+export class OrderFactory {
+  public static createNewOrder(customerId: string): Order {
+    const orderId = crypto.randomUUID();
+    return new Order(orderId, customerId);
+  }
+}
+```
+
+**Reconstitution is a different kind of creation.** Evans is explicit that a factory used to rebuild an object from storage behaves differently from one creating a *new* object: it does not assign a new identity, and it must not apply the rules of *new* creation.
+
+> A FACTORY reconstituting an object will handle violation of an invariant differently. During creation of a new object, a FACTORY should simply balk when an invariant isn't met, but a more flexible response may be necessary in reconstitution.
+
+In practice this means the Repository should *not* rebuild an `Order` by replaying `addLineItem()` — that would re-run the *"only in DRAFT"* rule and reject every already-submitted order, and it would lose the stored status. Give the Aggregate a dedicated reconstitution path that bypasses business-action checks but still produces a structurally valid object:
+
+```ts
+export class Order {
+  // ...
+
+  /** Rebuild from persisted state. Not a business action — no new identity, no DRAFT-only checks. */
+  public static reconstitute(
+    id: string,
+    customerId: string,
+    status: OrderStatus,
+    items: OrderLineItem[]
+  ): Order {
+    const order = new Order(id, customerId);
+    order._items = [...items];
+    order._status = status;
+    return order;
+  }
+}
+```
+
+→ **Beck, *Complete Constructor* / *Factory Method*:** an object should be fully valid the moment it exists; use a named factory method when construction needs more expressiveness than `new` gives you. **Ousterhout §3, *Strategic Programming*:** a factory is a small up-front investment that pays back every time creation logic changes in one place instead of at every `new`.
+
+### Repositories — the middle and end of the life cycle
+
+> For each type of object that needs global access, create an object that can provide the illusion of an in-memory collection of all objects of that type. Set up access through a well-known global interface. Provide methods to add and remove objects [...] Provide methods that select objects based on some criteria [...] Provide REPOSITORIES only for AGGREGATE roots that actually need direct access.
+
+A Repository is the **illusion of an in-memory collection** of Aggregate Roots. Its contract:
+
+- It deals **only with Aggregate Roots**. You never create a repository for internal entities or value objects — there is no `OrderLineItemRepository`. You save and load the whole `Order` as one unit.
+- It **hides the persistence technology**. The domain sees `IOrderRepository`; whether TypeORM, raw SQL or an in-memory map sits behind it is an infrastructure decision.
+- **Transaction control stays with the client** (the Application layer, §4) — the Repository doesn't commit on its own.
+
+> Leave transaction control to the client. Although the REPOSITORY will insert into and delete from the database, it will ordinarily not commit anything.
+
+#### Mapping TypeORM to a domain Repository
+
+The **DDD Repository interface** lives in the domain; the **TypeORM implementation** lives in infrastructure (§4 — dependencies point inward):
+
+```ts
+import { Repository as TypeOrmRepository } from 'typeorm';
+import { OrderEntity } from './infrastructure/typeorm/OrderEntity';
+import { Order } from './domain/Order';
+import { OrderLineItem } from './domain/OrderLineItem';
+
+// 1. Domain-side Repository interface — the only thing the domain knows about
+export interface IOrderRepository {
+  findById(id: string): Promise<Order | null>;
+  save(order: Order): Promise<void>;
+}
+
+// 2. Infrastructure implementation using TypeORM under the hood
+export class TypeOrmOrderRepository implements IOrderRepository {
+  constructor(private readonly typeOrmRepo: TypeOrmRepository<OrderEntity>) {}
+
+  async findById(id: string): Promise<Order | null> {
+    const dbEntity = await this.typeOrmRepo.findOne({
+      where: { id },
+      relations: ['items'],
+    });
+
+    if (!dbEntity) return null;
+
+    // Reconstitute the Aggregate from the DB row — via the reconstitution factory, not business actions
+    return Order.reconstitute(
+      dbEntity.id,
+      dbEntity.customerId,
+      dbEntity.status,
+      dbEntity.items.map(i => new OrderLineItem(i.productId, i.unitPrice, i.quantity))
+    );
+  }
+
+  async save(order: Order): Promise<void> {
+    // Map Aggregate state to the DB data structure
+    const dbEntity = {
+      id: order.id,
+      customerId: order.customerId,
+      status: order.status,
+      totalAmount: order.totalAmount,
+      items: order.items.map(item => ({
+        productId: item.productId,
+        unitPrice: item.unitPrice,
+        quantity: item.quantity,
+      })),
+    };
+
+    // Save the entire Aggregate atomically
+    await this.typeOrmRepo.save(dbEntity);
+  }
+}
+```
+
+→ **Ousterhout §8, *Designing for Change* (DIP)** — the `UserRepository` interface already cited in §4 is exactly this pattern. **Beck, *Isolate Technical Details*:** the domain never imports `typeorm`. And the "illusion of a collection" framing is a deep-module move (§5): `findById`/`save` is a tiny interface over the whole complexity of ORM mapping, lazy loading and SQL.
+
+### How everything works together
+
+The Application layer (§4) coordinates the three across the life cycle, and owns the transaction:
+
+```ts
+async function handleCreateAndSubmitOrder(
+  customerId: string,
+  orderRepo: IOrderRepository
+) {
+  // 1. FACTORY — beginning of the life cycle
+  const order = OrderFactory.createNewOrder(customerId);
+
+  // 2. AGGREGATE — business invariants enforced by the domain object itself
+  order.addLineItem("prod-101", 150.00, 2);
+  order.addLineItem("prod-202", 50.00, 1);
+  order.submit();
+
+  // 3. REPOSITORY — middle/end of the life cycle (persistence)
+  //    The root and all its line items are saved as one consistency boundary
+  await orderRepo.save(order);
+}
+```
+
+Note the layering rule from §4 holding: the handler *knows what to do* (create, add, submit, save) and *delegates how* — no business rule lives here.
+
+### Summary of concepts
+
+| DDD Pattern | Role | TypeORM mapping |
+| :--- | :--- | :--- |
+| **Aggregate Root** | Owns the consistency boundary and enforces business invariants. | Pure domain class (or a TypeORM Entity wrapped with domain methods). Not the `@Entity()` itself. |
+| **Factory** | Encapsulates complex or invariant-heavy creation; separate path for reconstitution. | Factory functions or static methods returning the Aggregate Root. |
+| **Repository** | Collection-like access to retrieve/store *whole* Aggregates; hides persistence. | Domain interface implemented with TypeORM `Repository` / `EntityManager` in the infrastructure layer. |
+
+---
+
 ## Correlations at a Glance
 
-| Evans — *Domain-Driven Design* (Ch 1–4) | Beck — *Implementation Patterns* | Ousterhout — *A Philosophy of Software Design* |
+| Evans — *Domain-Driven Design* (Ch 1–4, 6) | Beck — *Implementation Patterns* | Ousterhout — *A Philosophy of Software Design* |
 | :--- | :--- | :--- |
 | Ubiquitous Language | Names Reveal Purpose; Code Communicates Intent | §6 Designing for Obviousness |
 | Knowledge-rich model (behavior + rules) | Hide Data, Expose Behavior; Classes Protect Invariants; Value Objects | §5 Information Hiding |
@@ -179,6 +432,9 @@ Evans is careful here: putting all the logic directly in the UI (data-bound form
 | Don't fake a model in the UI | Classes Protect Invariants; throw-vs-`Result` | §1.1 Information leakage; §6 illegal states unrepresentable |
 | Isolating the Domain (layers) | Isolate Technical Details | §8 Designing for Change (DIP) |
 | Smart UI anti-pattern | Avoid procedural code in disguise | §2 Shallow modules; §3 tactical programming |
+| Aggregate (root + invariants + transaction boundary) | Classes Protect Invariants; Hide Data, Expose Behavior | §5 Information Hiding (deep module); §1.1 no leakage of internals; §6 illegal states unrepresentable |
+| Factory (atomic creation; reconstitution differs) | Complete Constructor; Factory Method | §3 Strategic Programming |
+| Repository (collection illusion over Aggregate Roots) | Isolate Technical Details | §8 Designing for Change (DIP); §5 deep module over persistence |
 
 ### The One-Line Synthesis
 
