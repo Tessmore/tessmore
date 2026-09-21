@@ -1,6 +1,6 @@
 # Book: Domain-Driven Design (Eric Evans)
 
-> **Scope:** notes on Part I, *Putting the Domain Model to Work* (Chapters 1–4), plus Chapter 6, *The Life Cycle of a Domain Object* (Aggregates, Factories, Repositories) from Part II. Chapters 1–4 are about the *philosophy* of modeling — why a model matters, how a team builds one together, and how it binds to code. Chapter 6 is the first tactical chapter covered here (§5). Chapter 5 (Entities, Value Objects, Services, Modules) and the strategic patterns (Bounded Context, Context Map) aren't covered yet.
+> **Scope:** notes on Part I, *Putting the Domain Model to Work* (Chapters 1–4); Chapter 6, *The Life Cycle of a Domain Object* (Aggregates, Factories, Repositories) from Part II; and Chapter 14, *Maintaining Model Integrity* (Bounded Context, Context Map and the relationship patterns) from Part IV. Chapters 1–4 are about the *philosophy* of modeling — why a model matters, how a team builds one together, and how it binds to code. Chapter 6 is the tactical side (§5); Chapter 14 is the strategic side (§6). Chapter 5 (Entities, Value Objects, Services, Modules) and Chapter 15 (Distillation / Core Domain) aren't covered yet.
 
 The central thesis of these chapters: **the heart of software for a complex domain is a *model* — a rigorously selected, organized abstraction of domain knowledge — and the model's value comes entirely from how tightly it is bound to a shared language and to the running code.** A model that lives only in a diagram, or only in an analyst's head, is worthless. Three moves make modeling effective:
 
@@ -420,9 +420,289 @@ Note the layering rule from §4 holding: the handler *knows what to do* (create,
 
 ---
 
+## 6. Maintaining Model Integrity — Bounded Contexts and the Context Map
+
+Chapter 14 opens Part IV (*Strategic Design*) and confronts a fact the earlier chapters quietly assumed away: on any real project there is **more than one model**. Different teams, different subsystems, a legacy database, a third-party API — each carries its own implicit model, and they will not agree.
+
+> Total unification of the domain model for a large system will not be feasible or cost-effective.
+
+The instinct is to force one grand unified model on everyone. Evans says this fails: the model gets watered down to the least common denominator, teams step on each other, and nobody can keep the whole thing in their head. The alternative is to **make the boundaries explicit** and then **choose deliberately** how the models on either side relate. Internal consistency of *each* model matters more than global uniformity.
+
+The failure modes when boundaries are *not* explicit:
+
+> **Duplicate concepts** means that there are two model elements (and attendant implementations) that actually represent the same concept. [...] **False cognates** is the case when two people who are using the same term (or implemented object) think they are talking about the same thing, but really are not.
+
+A false cognate is the Ubiquitous Language (§2) silently forking: two teams say *Customer*, mean different things, and the code ends up with one class trying to be both.
+
+The chapter's patterns fall in two groups:
+
+| Group | Patterns | Purpose |
+| :--- | :--- | :--- |
+| **Keep one model coherent** | Bounded Context, Continuous Integration | Define where a model applies and keep it unified inside that line. |
+| **Relate models to each other** | Context Map; then Shared Kernel, Customer/Supplier, Conformist, Anticorruption Layer, Separate Ways, Open Host Service, Published Language | Make every relationship between models an explicit, chosen one. |
+
+### Bounded Context — where a model applies
+
+> Explicitly define the context within which a model applies. Explicitly set boundaries in terms of team organization, usage within specific parts of the application, and physical manifestations such as code bases and database schemas. Keep the model strictly consistent within these bounds, but don't be distracted or confused by issues outside.
+
+> A BOUNDED CONTEXT delimits the applicability of a particular model so that team members have a clear and shared understanding of what has to be consistent and how it relates to other CONTEXTS.
+
+A Bounded Context is not a Module (that's a *packaging* decision inside one model); it is the **scope of a model's validity**. Inside it, every term has exactly one meaning and every invariant holds. Outside it, the same word may legitimately mean something else.
+
+The classic false cognate, made explicit — *Customer* in Sales is not *Customer* in Support:
+
+```ts
+// sales/Customer.ts — BOUNDED CONTEXT: Sales
+// What Sales needs to know: can we sell to them, and how much?
+export class Customer {
+  constructor(
+    public readonly id: CustomerId,
+    private creditLimit: Money,
+    private outstandingBalance: Money
+  ) {}
+
+  canPlaceOrder(orderTotal: Money): boolean {
+    return this.outstandingBalance.add(orderTotal).isLessThanOrEqual(this.creditLimit);
+  }
+}
+
+// support/Customer.ts — BOUNDED CONTEXT: Support
+// What Support needs to know: what have they bought, and how are they doing?
+export class Customer {
+  constructor(
+    public readonly id: CustomerId,
+    private openTickets: Ticket[],
+    private satisfactionScore: number
+  ) {}
+
+  isAtRisk(): boolean {
+    return this.openTickets.length > 3 || this.satisfactionScore < 6;
+  }
+}
+```
+
+Both are correct. Neither should absorb the other's attributes. Once the contexts are named (*Sales*, *Support*) those names join the Ubiquitous Language — "the Sales Customer" — and the false cognate stops being a trap. The boundary is also **physical**: separate directories or packages, separate schemas, ideally separate deployables, so the two `Customer` classes cannot accidentally be imported into each other's code.
+
+→ **Ousterhout §5, *Information Hiding*, at the scale of a whole subsystem:** a Bounded Context is the largest *deep module* — a narrow, explicit set of contact points over a large, internally consistent implementation. Leaking one context's concepts into another is **information leakage (§1.1)** in its most expensive form. **Beck, *Names Reveal Purpose*:** a name only reveals purpose relative to a context; naming the context is what makes `Customer` unambiguous.
+
+### Continuous Integration — keeping one model unified
+
+Even *within* one context, a model fragments if people work in isolation: two developers add overlapping concepts, or the same term drifts in meaning between them.
+
+> Institute a process of merging all code and other implementation artifacts frequently, with automated tests to flag fragmentation quickly. Relentlessly exercise the UBIQUITOUS LANGUAGE to hammer out a shared view of the model as the concepts evolve in different people's heads.
+
+Two halves, both necessary: **integrate the code** (merge often, run the tests) *and* **integrate the concepts** (talk, use the language, notice when it forks). CI in the build-pipeline sense is only the first half.
+
+→ This is the same loop as *knowledge crunching* (§1) and Ousterhout's **§4 Continuous Refinement** — but now framed as *maintenance*: the model must be re-unified continually or it silently splits.
+
+### Context Map — the whole picture, honestly
+
+> Identify each model in play on the project and define its BOUNDED CONTEXT. This includes the implicit models of non-object-oriented subsystems. Name each BOUNDED CONTEXT, and make the names part of the UBIQUITOUS LANGUAGE. Describe the points of contact between the models, outlining explicit translation for any communication and highlighting any sharing.
+
+The Context Map is a description of **what is**, not what should be. It names every model (including the legacy database and the vendor API that nobody thinks of as "a model") and states, for every relationship, which pattern below governs it. Drawing it is usually the moment a team discovers that two contexts are entangled with no explicit translation at all.
+
+```
+  ┌─────────────┐   Shared Kernel    ┌─────────────┐
+  │    Sales    │◀──────(Money,──────▶│  Invoicing  │
+  │             │    CustomerId)     │             │
+  └──────┬──────┘                    └──────┬──────┘
+         │ Customer/Supplier                │ Conformist
+         ▼                                  ▼
+  ┌─────────────┐                    ┌─────────────┐
+  │  Shipping   │                    │  Payment    │
+  │ (Open Host, │                    │  Provider   │
+  │  Published  │                    │  (external) │
+  │  Language)  │                    └─────────────┘
+  └─────────────┘
+         ▲
+         │ Anticorruption Layer
+  ┌──────┴──────┐
+  │ Legacy ERP  │
+  └─────────────┘
+```
+
+### The relationship patterns
+
+Evans orders these roughly from *most* shared / *most* coordination to *least*. Picking one is a **team and organizational** decision as much as a technical one: the pattern must match how much control you actually have over the other side.
+
+#### Shared Kernel
+
+> Designate some subset of the domain model that the two teams agree to share. [...] This explicitly shared stuff has special status, and shouldn't be changed without consultation with the other team.
+
+Keep it *small*. Typically it's a handful of Value Objects and identifiers both contexts genuinely mean the same thing by:
+
+```ts
+// shared-kernel/index.ts — owned jointly by Sales and Invoicing.
+// Rule: no change without both teams agreeing; both test suites run on every change.
+export class Money { /* amount + currency, arithmetic, comparison */ }
+export class CustomerId { constructor(public readonly value: string) {} }
+```
+
+The danger is *scope creep*: every convenient class gets pulled in, and the kernel becomes a de-facto unified model with all the coordination cost that implies.
+
+→ **Ousterhout §2:** a shared kernel that keeps growing is a *wide, shallow* interface between two teams — every addition is an extra coupling point. The discipline is the same as for any module: keep the interface narrow.
+
+#### Customer/Supplier Development Teams
+
+> Establish a clear customer/supplier relationship between the two teams. In planning sessions, make the downstream team play the customer role to the upstream team. [...] Jointly develop automated acceptance tests that will validate the interface expected. Add these tests to the upstream team's test suite, to be run as part of its continuous integration.
+
+Upstream (Sales) feeds downstream (Shipping); Shipping's needs are negotiated into Sales's backlog, and the contract is nailed down as tests the *upstream* runs — so Sales cannot break Shipping without noticing.
+
+```ts
+// sales/acceptance/shipping-contract.test.ts — written *with* the Shipping team,
+// runs in *Sales's* CI. Shipping is the customer; this is the order they placed.
+test('a submitted order exposes a shipping address and line quantities', () => {
+  const order = submittedOrderFixture();
+  const view = toShippingView(order);
+  expect(view.shippingAddress).toBeDefined();
+  expect(view.lines.every(l => l.quantity > 0)).toBe(true);
+});
+```
+
+#### Conformist
+
+When the upstream team has no motivation to accommodate you (a vendor, a distant department), and their model is *good enough*:
+
+> Eliminate the complexity of translation between BOUNDED CONTEXTS by slavishly adhering to the model of the upstream team.
+
+You adopt their model as your own — their types, their names, their quirks — and pay nothing for translation. It only works if their model is tolerable to build on; and you accept that when they change, you change.
+
+```ts
+// payment/ — Conformist to the payment provider.
+// We use the provider's SDK types directly as our model; no translation layer.
+import { PaymentIntent, PaymentIntentStatus } from '@provider/sdk';
+
+export function isSettled(intent: PaymentIntent): boolean {
+  return intent.status === PaymentIntentStatus.Succeeded;
+}
+```
+
+→ This is a deliberate **tactical** choice in Ousterhout's sense (§3): cheap now, and you've accepted the bill later. Legitimate when the domain is peripheral — it becomes a mistake the moment the upstream model starts distorting *your* core concepts.
+
+#### Anticorruption Layer
+
+The opposite choice: the other model is *not* something you want in your code — a legacy system, a badly-designed vendor API, or simply a model that solves a different problem.
+
+> Create an isolating layer to provide clients with functionality in terms of their own domain model. The layer talks to the other system through its existing interface, requiring little or no modification to the other system. Internally, the layer translates in both directions as necessary between the two models.
+
+Evans builds it from three familiar pieces: a **Facade** (simplifies the other system's interface), an **Adapter** (converts its protocol/calls to yours), and **Translators** (convert the *objects*). The domain side sees only its own concepts:
+
+```ts
+// legacy-erp/ — the other model, as it actually is. We don't get to change this.
+interface ErpCustRec {
+  CUST_NO: string;
+  CR_LIM: number;        // cents, as a plain number
+  BAL_OUT: number;       // cents
+  STAT_CD: 'A' | 'H' | 'C'; // active / on hold / closed
+}
+
+// sales/infrastructure/erp/ErpCustomerTranslator.ts — ANTICORRUPTION LAYER
+// Translator: their record → our Aggregate. All the ugliness is contained here.
+class ErpCustomerTranslator {
+  toDomain(rec: ErpCustRec): Customer {
+    if (rec.STAT_CD === 'C') {
+      throw new Error(`Closed ERP account ${rec.CUST_NO} cannot be a Sales Customer.`);
+    }
+    return Customer.reconstitute(
+      new CustomerId(rec.CUST_NO),
+      Money.fromCents(rec.CR_LIM, 'EUR'),
+      Money.fromCents(rec.BAL_OUT, 'EUR'),
+    );
+  }
+}
+
+// Adapter + Facade, exposed to the domain as an ordinary Repository (§5)
+export class ErpCustomerRepository implements ICustomerRepository {
+  constructor(
+    private readonly erp: ErpClient,                 // their protocol
+    private readonly translate: ErpCustomerTranslator
+  ) {}
+
+  async findById(id: CustomerId): Promise<Customer | null> {
+    const rec = await this.erp.fetchCustRec(id.value); // their call, their shape
+    return rec ? this.translate.toDomain(rec) : null;   // our model comes out
+  }
+}
+```
+
+The Sales domain now imports `ICustomerRepository`, never `ErpCustRec`. If the ERP is replaced, only the layer changes. The cost is the layer itself — worth paying exactly when the foreign model would otherwise *corrupt* yours.
+
+→ The most direct three-way correlation in this chapter:
+- **Beck, *Isolate Technical Details*:** the ACL is that principle aimed at a *foreign model* instead of a framework.
+- **Ousterhout §8, *Designing for Change* (DIP):** the domain depends on its own interface; the layer implements it. And an ACL is a textbook **deep module (§5)**: a tiny interface (`findById`) hiding a large, unpleasant implementation.
+- **Ousterhout §1.1, *information leakage*:** letting `STAT_CD: 'A' | 'H' | 'C'` reach the domain is leakage of *someone else's* design decisions into yours.
+
+#### Separate Ways
+
+> Declare a BOUNDED CONTEXT to have no connection to the others at all, allowing developers to find simple, specialized solutions within this small scope.
+
+Integration is always expensive. If two contexts don't really need each other — the overlap is small and a user can live with two screens instead of one — the cheapest relationship is *none*. The models can then each be as simple as their own problem allows.
+
+→ Evans's version of Beck's and Ousterhout's shared warning against speculative generality: don't build the bridge until you need to cross it.
+
+#### Open Host Service and Published Language
+
+When *many* contexts need to integrate with one subsystem, writing a bespoke translator for each is unsustainable. Instead the subsystem publishes one well-defined protocol:
+
+> Define a protocol that gives access to your subsystem as a set of SERVICES. Open the protocol so that all who need to integrate with you can use it. Enhance and expand the protocol to handle new integration requirements, except when a single team has idiosyncratic needs. Then, use a one-off translator to augment the protocol for that special case so that the shared protocol can stay simple and coherent.
+
+The protocol needs a language to speak — a **Published Language**: a documented, shared interchange model (a schema) that both sides translate into and out of, rather than exposing anyone's internal domain model directly.
+
+> Use a well-documented shared language that can express the necessary domain information as a common medium of communication, translating as necessary into and out of that language.
+
+```ts
+// shipping/published/v1.ts — PUBLISHED LANGUAGE (versioned, documented, stable)
+// Not our internal Shipment Aggregate: a deliberately flat interchange model.
+export interface ShipmentRequestV1 {
+  schemaVersion: 1;
+  orderRef: string;
+  recipient: { name: string; addressLines: string[]; countryCode: string };
+  parcels: { sku: string; quantity: number; weightGrams: number }[];
+}
+
+export interface ShipmentAcceptedV1 {
+  schemaVersion: 1;
+  shipmentRef: string;
+  estimatedDelivery: string; // ISO-8601 date
+}
+
+// shipping/api/ShippingService.ts — OPEN HOST SERVICE
+// One protocol for every consumer (Sales, Returns, the web shop, partners).
+export interface ShippingService {
+  requestShipment(request: ShipmentRequestV1): Promise<ShipmentAcceptedV1>;
+}
+
+// Inside: translate from the published language into our real model, and back.
+export class ShippingServiceImpl implements ShippingService {
+  async requestShipment(req: ShipmentRequestV1): Promise<ShipmentAcceptedV1> {
+    const shipment = ShipmentFactory.fromRequest(req);   // published → domain
+    await this.shipments.save(shipment);
+    return { schemaVersion: 1, shipmentRef: shipment.id.value, estimatedDelivery: shipment.eta.toISOString() };
+  }
+}
+```
+
+Consumers *conform* to the published language (cheap, because it was designed to be conformed to) instead of each building an anticorruption layer against Shipping's internals. Shipping, in turn, can refactor its Aggregates freely as long as `v1` still holds.
+
+→ **Ousterhout §6, *Designing for Obviousness*** and **Beck, *Code Communicates Intent***: a Published Language is a shared vocabulary made *formal* — the Ubiquitous Language (§2) pinned down into a schema at the point where two teams must agree without talking every day. And the *"one-off translator for idiosyncratic needs"* rule is Ousterhout's general-purpose-vs-special-purpose advice: keep the common interface small and general; push the special cases to the edge.
+
+### Choosing a strategy
+
+A few rules of thumb Evans gives for picking among these:
+
+1. **Decide as a team.** The context boundaries and the relationship patterns are decisions for the whole team (or teams), made explicit on the Context Map — not something one developer discovers in a pull request.
+2. **Put yourself in context.** Know which Bounded Context *you* are working in; most modeling confusion comes from unknowingly straddling two.
+3. **Match the pattern to your real leverage.** You can only be a *Customer* if the supplier will listen. If they won't, you're choosing between *Conformist* and an *Anticorruption Layer*. If you don't need them at all, go *Separate Ways*.
+4. **Sharing costs coordination.** The more you share (Shared Kernel → single context), the more you pay in communication overhead. Merging two contexts is a real option, but only when both teams gain from the unified model and can afford to work as one.
+5. **Protect the core.** Where the foreign model would distort concepts central to *your* domain, translate (ACL). Where it's peripheral, conform.
+
+→ **Ousterhout §3, *Strategic vs. Tactical Programming*, at organizational scale:** Conformist and Separate Ways are tactical — fast, low-investment, fine at the periphery. Anticorruption Layers, Open Host Services and a maintained Context Map are strategic investments in keeping the *core* model clean. Evans's contribution over both other books is to say plainly that the right answer depends on **who controls what**, not just on the code.
+
+---
+
 ## Correlations at a Glance
 
-| Evans — *Domain-Driven Design* (Ch 1–4, 6) | Beck — *Implementation Patterns* | Ousterhout — *A Philosophy of Software Design* |
+| Evans — *Domain-Driven Design* (Ch 1–4, 6, 14) | Beck — *Implementation Patterns* | Ousterhout — *A Philosophy of Software Design* |
 | :--- | :--- | :--- |
 | Ubiquitous Language | Names Reveal Purpose; Code Communicates Intent | §6 Designing for Obviousness |
 | Knowledge-rich model (behavior + rules) | Hide Data, Expose Behavior; Classes Protect Invariants; Value Objects | §5 Information Hiding |
@@ -435,6 +715,12 @@ Note the layering rule from §4 holding: the handler *knows what to do* (create,
 | Aggregate (root + invariants + transaction boundary) | Classes Protect Invariants; Hide Data, Expose Behavior | §5 Information Hiding (deep module); §1.1 no leakage of internals; §6 illegal states unrepresentable |
 | Factory (atomic creation; reconstitution differs) | Complete Constructor; Factory Method | §3 Strategic Programming |
 | Repository (collection illusion over Aggregate Roots) | Isolate Technical Details | §8 Designing for Change (DIP); §5 deep module over persistence |
+| Bounded Context (one model, one meaning per term) | Names Reveal Purpose (relative to a context) | §5 Information Hiding at subsystem scale; §1.1 leakage between contexts |
+| Continuous Integration (code *and* concepts) | The three values reinforce each other | §4 Continuous Refinement |
+| Shared Kernel (keep it small) | — | §2 Wide, shallow interfaces are coupling points |
+| Conformist / Separate Ways | Don't build for hypothetical futures | §3 Tactical choice, legitimate at the periphery |
+| Anticorruption Layer (Facade + Adapter + Translator) | Isolate Technical Details | §8 DIP; §5 deep module; §1.1 leakage of someone else's design |
+| Open Host Service + Published Language | Code Communicates Intent | §6 Obviousness; general-purpose interface, special cases at the edge |
 
 ### The One-Line Synthesis
 
