@@ -1,6 +1,6 @@
 # Book: Domain-Driven Design (Eric Evans)
 
-> **Scope:** notes on Part I, *Putting the Domain Model to Work* (Chapters 1–4); Chapter 6, *The Life Cycle of a Domain Object* (Aggregates, Factories, Repositories) from Part II; and Chapter 14, *Maintaining Model Integrity* (Bounded Context, Context Map and the relationship patterns) from Part IV. Chapters 1–4 are about the *philosophy* of modeling — why a model matters, how a team builds one together, and how it binds to code. Chapter 6 is the tactical side (§5); Chapter 14 is the strategic side (§6). Chapter 5 (Entities, Value Objects, Services, Modules) and Chapter 15 (Distillation / Core Domain) aren't covered yet.
+> **Scope:** notes on Part I, *Putting the Domain Model to Work* (Chapters 1–4); Chapter 6, *The Life Cycle of a Domain Object* (Aggregates, Factories, Repositories) from Part II; and Chapter 14, *Maintaining Model Integrity* (Bounded Context, Context Map and the relationship patterns) from Part IV. Chapters 1–4 are about the *philosophy* of modeling — why a model matters, how a team builds one together, and how it binds to code. Chapter 6 is the tactical side (§5); Chapter 14 is the strategic side (§6). §7 applies the strategic patterns to a case from our own work — importing patient files from HIS EDI messages. Chapter 5 (Entities, Value Objects, Services, Modules) and Chapter 15 (Distillation / Core Domain) aren't covered yet.
 
 The central thesis of these chapters: **the heart of software for a complex domain is a *model* — a rigorously selected, organized abstraction of domain knowledge — and the model's value comes entirely from how tightly it is bound to a shared language and to the running code.** A model that lives only in a diagram, or only in an analyst's head, is worthless. Three moves make modeling effective:
 
@@ -544,7 +544,26 @@ The danger is *scope creep*: every convenient class gets pulled in, and the kern
 
 #### Customer/Supplier Development Teams
 
-> Establish a clear customer/supplier relationship between the two teams. In planning sessions, make the downstream team play the customer role to the upstream team. [...] Jointly develop automated acceptance tests that will validate the interface expected. Add these tests to the upstream team's test suite, to be run as part of its continuous integration.
+**The situation.** Two contexts where one clearly *feeds* the other. *Upstream* is whoever produces the thing; *downstream* is whoever consumes it. The direction is set by the data flow, not by which team is bigger or more important. Without an explicit arrangement, one of two things goes wrong:
+
+> The freewheeling development of the upstream team can be cramped if the downstream team has veto power over changes, or if procedures for requesting changes are too cumbersome. The upstream team may even be inhibited, worried about breaking the downstream system. Meanwhile, the downstream team can be helpless, at the mercy of upstream priorities.
+
+Both failure modes come from the same cause: the dependency exists in the code but not in anyone's *plan*. The downstream team's needs arrive as favours asked in a hallway; the upstream team's changes arrive as surprises in production.
+
+**The pattern.**
+
+> Establish a clear customer/supplier relationship between the two teams. In planning sessions, make the downstream team play the customer role to the upstream team. Negotiate and budget tasks for downstream requirements so that everyone understands the commitment and schedule. Jointly develop automated acceptance tests that will validate the interface expected. Add these tests to the upstream team's test suite, to be run as part of its continuous integration. This testing will free the upstream team to make changes without fear of side effects downstream.
+
+Read as four moves:
+
+| Move | What it changes |
+| :--- | :--- |
+| **1. Name the roles.** Upstream = *supplier*, downstream = *customer*. | The dependency becomes a relationship people can talk about — it's on the Context Map, not just in the import graph. |
+| **2. Customer in the room at planning.** The downstream team brings its requirements to the *upstream* team's planning session, as a customer would. | Downstream needs enter the upstream backlog through the front door, at the same moment as everything else the upstream team is deciding. |
+| **3. Negotiate and budget.** The upstream team estimates the work and sets aside capacity for it; the downstream team prioritises within that capacity. | A favour becomes a *commitment with a date*. The cost of serving downstream is visible to both teams and to management. The customer, in turn, cannot demand everything — a budget forces them to rank. |
+| **4. Acceptance tests as the contract, run upstream.** The two teams write tests together that pin down what downstream relies on; the tests live in the *upstream* suite and run in *upstream* CI. | The interface is now executable, not tribal knowledge. Upstream can refactor freely: if the tests pass, downstream is safe; if they fail, upstream finds out before downstream does. |
+
+Why "budget" is the load-bearing word: without it, moves 1 and 2 degrade into a wish list. The supplier's velocity has to *include* customer work, otherwise every downstream request competes with the supplier's own roadmap and loses. Budgeting also protects the supplier — it caps how much of their capacity a customer can claim, so the relationship doesn't slide into the veto-power failure mode.
 
 Upstream (Sales) feeds downstream (Shipping); Shipping's needs are negotiated into Sales's backlog, and the contract is nailed down as tests the *upstream* runs — so Sales cannot break Shipping without noticing.
 
@@ -558,6 +577,16 @@ test('a submitted order exposes a shipping address and line quantities', () => {
   expect(view.lines.every(l => l.quantity > 0)).toBe(true);
 });
 ```
+
+**Preconditions — when this pattern is actually available to you.** Evans is blunt that the customer role only works if the supplier has a reason to listen: the two teams share management (so they ultimately share goals), or the customer genuinely *is* a paying customer. A downstream team that "plays customer" to a vendor, an open-source maintainer, or a department with its own KPIs is not in a Customer/Supplier relationship no matter what the Context Map says — it is a **Conformist** that hasn't admitted it yet, and should either accept that or build an **Anticorruption Layer**.
+
+Other ways it degrades:
+
+- **Too many customers.** If five downstream teams each negotiate their own requirements into one upstream's plan, the upstream drowns in bespoke asks. That's the cue to switch to **Open Host Service + Published Language**: one protocol for everyone, one-off translators for the outliers.
+- **The tests aren't in upstream CI.** If the acceptance tests live downstream, the upstream team still only learns about breakage after the fact. The location of the tests is the whole point.
+- **The customer skips planning.** Then requests arrive mid-iteration, unbudgeted, and the upstream team is back to choosing between "break our plan" and "let them wait".
+
+→ **Beck:** the acceptance tests are *communication* in the most literal sense — the downstream team writing down, in executable form, what they mean by "the interface". **Ousterhout §8, *Designing for Change*:** the interface is defined from the *consumer's* side (what Shipping needs from an order), not by exposing whatever Sales happens to have — which is what keeps it narrow. The modern name for move 4 is *consumer-driven contract testing*; Evans described it in 2003.
 
 #### Conformist
 
@@ -700,6 +729,209 @@ A few rules of thumb Evans gives for picking among these:
 
 ---
 
+## 7. Worked Example — Importing Patient Files from HIS EDI Messages
+
+A case from our own domain to test the strategic patterns against. Dutch GP practices run a **HIS** (huisartsinformatiesysteem). When a patient's file has to leave the HIS — to another practice, or into a system like ours — the HIS exports it as an **EDI** message: an EDIFACT-based text format (e.g. the MEDOVD record-transfer message) built from segments like `UNH`, `PNA`, `DTM`, `FTX`, each with positional, code-qualified elements. We have to read those files and make the contents usable in our application.
+
+```
+UNA:+.? '
+UNH+1+MEDOVD:D:96A:UN'
+PNA+PAT+123456782:BSN+Jansen:J.'
+DTM+329:19750412:102'                 ← 329 = birth date, 102 = CCYYMMDD
+...
+FTX+SOE+++S:Hoofdpijn sinds 3 dagen'  ← free text carrying a SOEP line
+```
+
+*(Illustrative shape, not a faithful MEDOVD — the point is the structure: segment tag, then qualifier codes, then values, with the meaning of a value depending on the qualifier next to it.)*
+
+Two designs are on the table:
+
+- **A. Use the library's output directly.** An EDI parsing library (or a vendor SDK) hands us segments, or a typed message object. Our application code, screens and rules work on that structure as-is.
+- **B. Add our own layers.** The library parses the *syntax*; a translation layer builds *our* domain objects (`Patient`, `Episode`, `JournalEntry`, `Prescription`, `Measurement`); nothing outside the import module ever sees an EDI type.
+
+Before weighing them, do what Chapter 14 says to do first: **draw the Context Map, honestly.** There are more than two models here.
+
+```
+  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐
+  │   HIS "A"    │  │   HIS "B"    │  │   HIS "C"    │   each vendor's own internal
+  │  (external)  │  │  (external)  │  │  (external)  │   model; we have no leverage
+  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘
+         └────────────┬────┴────────────┬────┘
+                      ▼   each HIS *conforms* (imperfectly) to
+             ┌────────────────┐
+             │  EDI standard  │   PUBLISHED LANGUAGE — owned by a standards body,
+             │  (MEDOVD etc.) │   nobody's internal model
+             └───────┬────────┘
+                     ▼   the library author's reading of the standard
+             ┌────────────────┐
+             │  Parsing lib   │   upstream to us; open source → Conformist,
+             └───────┬────────┘   not Customer/Supplier
+                     ▼   ◀── the choice: Conformist (A) or Anticorruption Layer (B)
+             ┌────────────────┐
+             │  Import ctx    │   ours
+             └───────┬────────┘
+                     ▼   Customer/Supplier — Core is the customer
+             ┌────────────────┐
+             │  Core domain   │   ours: patient dossier, portal, e-consult
+             └────────────────┘
+```
+
+Three things the map makes visible that the "library vs. own layers" framing hides:
+
+1. **The standard is a Published Language, but each HIS speaks a dialect.** In practice the vendors fill the same segments differently: coded vs. free text, which qualifier they use for an episode's start date, how SOEP lines are packed into `FTX`. Conforming to the *standard* does not make you compatible with the *HISes*.
+2. **The library is one more model between us and the standard.** Its types are the author's interpretation — what they chose to type strongly, what they left as `string[][]`, how they name things. We don't get a vote (Conformist), and it can change under us with a major version.
+3. **The only relationship where we hold real leverage is internal**: Import → Core. That is exactly where Customer/Supplier belongs — see below.
+
+### Option A — Conformist to the library
+
+```ts
+// What the library gives us (illustrative). This is *their* model of EDIFACT syntax.
+interface EdiSegment { tag: string; elements: string[][] }        // 'DTM', [['329','19750412','102']]
+interface EdiMessage { type: string; version: string; segments: EdiSegment[] }
+
+// Application / UI code working straight on the library's output.
+function patientBirthDate(msg: EdiMessage): Date | undefined {
+  const dtm = msg.segments.find(s => s.tag === 'DTM' && s.elements[0][0] === '329');
+  return dtm ? parseEdiDate(dtm.elements[0][1], dtm.elements[0][2]) : undefined;
+}
+```
+
+| Pro | Con |
+| :--- | :--- |
+| **Fast to start.** No model to design; the parser's output *is* the data structure. | **The meaning lives in magic codes, everywhere.** `'329'` means "birth date" — but only in the head of whoever wrote this line. The next screen that needs a birth date repeats it. Same smell as the inline `* 1.1` in §1. |
+| **No translation layer to maintain.** One fewer place for bugs. | **Their model becomes our Ubiquitous Language.** Domain experts talk about *episodes* and *contacts*; the code talks about `FTX` segments with qualifier `SOE`. §2's feedback loop between experts and code is broken. |
+| **Nothing to keep in sync** when the standard is exactly what we want to show. | **Every dialect leaks into every consumer.** HIS B packs SOEP lines differently → every place that reads journal text needs an `if (his === 'B')`. |
+| **Legitimate for a throwaway** migration script, a prototype, or a single-HIS proof of concept. | **Library changes ripple through the whole app.** A v3 that renames `elements` or types segments differently touches every screen, not one module. |
+| | **No place for our rules.** "A measurement must have a unit"; "an episode without ICPC code is flagged, not dropped" — with no domain object there is nowhere to *put* these except inline. |
+
+Evans's verdict on Conformist applies verbatim: legitimate *"when the upstream model is good enough"* and the area is *peripheral*. The syntax of EDIFACT is peripheral to us. The meaning of a patient's medical history is not — it's our core. Option A applies a peripheral-grade strategy to a core-grade problem.
+
+### Option B — Anticorruption Layer, our own model
+
+```ts
+// import/domain/ — OUR model. No EDI types anywhere in here.
+export class Patient { /* Aggregate Root: identity (BSN), name, birth date, ... */ }
+export class Episode {   /* Aggregate Root: title, ICPC code, open/closed, journal entries */ }
+export class JournalEntry { /* Value Object: date, SOEP part, text, author */ }
+export class ImportedPatientFile {
+  constructor(
+    readonly patient: Patient,
+    readonly episodes: ReadonlyArray<Episode>,
+    readonly warnings: ReadonlyArray<ImportWarning>   // what we could *not* map, and why
+  ) {}
+}
+
+// import/infrastructure/edi/EdiPatientFileTranslator.ts — ANTICORRUPTION LAYER
+// Translator (their objects → ours). All EDI knowledge stops here.
+export class EdiPatientFileTranslator {
+  constructor(private readonly dialect: HisDialect) {}
+
+  toDomain(msg: EdiMessage): Result<ImportedPatientFile, ImportError> {
+    const warnings: ImportWarning[] = [];
+    const patient = this.patient(msg, warnings);
+    if (!patient.ok) return err(patient.error);      // no identity → nothing to import
+
+    const episodes = this.dialect
+      .episodeGroups(msg)                             // *where* an episode starts differs per HIS
+      .map(group => this.episode(group, warnings));
+
+    return ok(new ImportedPatientFile(patient.value, episodes, warnings));
+  }
+
+  private patient(msg: EdiMessage, warnings: ImportWarning[]): Result<Patient, ImportError> {
+    const birth = EdiDate.from(findDtm(msg, DtmQualifier.BirthDate));   // '329' lives here, once, named
+    // ...
+    return ok(Patient.reconstitute(/* ... */));       // reconstitution, not creation — see §5
+  }
+}
+
+// One implementation per HIS. The *standard* says what a segment is;
+// the *dialect* says what this vendor actually does with it.
+export interface HisDialect {
+  episodeGroups(msg: EdiMessage): EdiSegment[][];
+  soepLines(ftx: EdiSegment): SoepLine[];
+}
+```
+
+| Pro | Con |
+| :--- | :--- |
+| **The domain speaks the Ubiquitous Language.** `Episode`, `JournalEntry`, `Prescription` — the terms a huisarts uses. Experts can read the model and spot what's wrong. | **A layer to design and maintain.** Every field we care about is mapped twice (their shape → ours). Real up-front cost. |
+| **EDI knowledge is in one place.** Qualifier codes, date formats, dialect quirks: all behind the translator. The rest of the app doesn't know EDI exists. | **Risk of a "shadow standard".** If we mirror the EDI structure one-to-one in our classes, we've paid for a layer and got Option A in disguise. The model must be *ours*, shaped by what the Core needs. |
+| **Dialects are an explicit concept.** `HisDialect` is a Strategy; adding HIS D is a new class, not a grep for `if (his ===`. | **Translation loses information** by design. Anything we don't model, we drop — so the layer must *say* what it dropped (`ImportWarning`), or we're silently changing data (§3). |
+| **Library and standard changes are contained.** A library v3 or a new message release touches the translator and nothing downstream of it. | **A second model means a second place to get it wrong.** A translator bug corrupts every import silently unless we test against real exports. |
+| **Somewhere for our rules to live.** Import policies, invariants and flags are domain objects, testable without an EDI file in sight. | **Tempting to over-model early.** We should model what the Core *uses*, and let the rest stay as raw text or warnings until someone needs it. |
+
+### Where the complexity actually lives
+
+The framing "library vs. layers" makes it sound like one decision. It's two, because the complexity sits in two very different places:
+
+| Layer of the problem | What's hard | Nature | Verdict |
+| :--- | :--- | :--- | :--- |
+| **Syntax** | Segment splitting, the `?` release character, character sets (UNOA/UNOC, Latin-1), repeating groups, message release versions (`D:96A`). | Generic, well specified, no domain knowledge. Every EDI user in the world has the same problem. | **Conform.** This is what a library is for. Writing our own tokenizer is speculative generality. |
+| **Semantics** | Which qualifier means what; ICPC codes for episodes; ATC / G-standaard for medication; NHG lab codes; partial dates (year only); SOEP lines hidden in `FTX` free text; each HIS's dialect. | *Our* domain. Wrong here means a wrong medical history. | **Translate.** This is where the model earns its keep. |
+
+So the recommended shape is not A *or* B but **A at the syntax layer, B at the semantic layer** — which is precisely Evans's rule 5 in *Choosing a strategy*: *conform where peripheral, protect the core.*
+
+The specific complexities, and the chapter that has already thought about each:
+
+1. **False cognates across HISes (§6, Bounded Context).** *Episode* in HIS A is problem-oriented: an ICPC code, an open/closed state. In HIS B it's closer to a grouping of contacts. *Contact*, *consult*, *deelcontact* overlap differently per vendor. With Option A the library's (i.e. the standard's) notion of "episode" silently becomes ours, whether or not it matches what our Core means by it. With Option B we *define* what an `Episode` is in our context and make each dialect map to it — and record on the Context Map that "HIS B episode ≠ our Episode".
+
+2. **An import is reconstitution, not creation (§5, Factories).** Our Core may have rules for *new* data — a measurement date can't be in the future, a prescription needs a prescriber. Twenty years of legacy records will violate some of them. Evans is explicit: *"a FACTORY reconstituting an object will handle violation of an invariant differently."* The translator should call `Patient.reconstitute(...)`, not `Patient.register(...)`, and be *flexible* on business-action rules while still refusing to produce a structurally invalid object (an `Episode` with no title *and* no code gets a placeholder plus a warning; a `Patient` with no identity is a hard error).
+
+3. **What is one Aggregate here? (§5, Aggregates.)** The tempting answer — "the whole patient file" — is thousands of journal lines behind one root, saved in one transaction. Too big. The map above already hints at the split: `Patient` and `Episode` as separate roots, `JournalEntry` as a Value Object inside `Episode`. The import itself is then a **unit of work at the Application layer** (§4) that saves several Aggregates, and the question *"if line 3,412 fails, do we reject the file or import the rest with a warning?"* is a domain decision. Give it a name — `ImportPolicy` — exactly like `OverbookingPolicy` in §1, so a domain expert can argue about it.
+
+4. **Don't quietly change data (§3).** An unparseable journal line, a date we can't interpret, a medication code not in our table: the Conformist approach tends to render `undefined` and move on. Evans: *"Quietly changing data is completely unacceptable in most applications"* — and in a medical file it's dangerous. Every drop must surface as an `ImportWarning` the practice can see. This is the throw-vs-`Result` rule: malformed input is an *expected* boundary failure, so the translator returns a `Result` with warnings; it neither crashes nor pretends.
+
+5. **Change from three directions (§6, ACL).** The library ships a breaking version; the standard publishes a new release; a HIS vendor changes how it fills `FTX` in a Tuesday update. Under Option A each of these is a cross-cutting change. Under Option B the first two hit the translator, the third hits one `HisDialect`. The layer is the price; this is what it buys.
+
+6. **Shared mapping tables (§6, Shared Kernel).** ICPC, ATC and NHG code tables are needed by Import *and* by Core. They are a natural — and small — Shared Kernel: a handful of Value Objects (`IcpcCode`, `AtcCode`) both contexts mean the same thing by. Keep it to the codes; don't let `Episode` itself drift into the kernel or the two contexts collapse into one.
+
+### Customer/Supplier — where we *do* have leverage
+
+We cannot be a Customer to a HIS vendor or to an open-source parser; toward them we are Conformist-with-an-ACL, and the substitute for "acceptance tests in the upstream's CI" is **regression fixtures from real (anonymised) exports per HIS running in *our* CI**. If the supplier won't run our tests, we run their output through ours.
+
+But between our own **Import** and **Core** contexts, the pattern applies in full — and it answers the question *"what should the import model contain?"*:
+
+- **Core plays the customer.** In Import's planning, the Core team brings what it needs from an imported file, ranked: "episodes with ICPC codes", "active medication with ATC", "measurements with units", and only later "free-text correspondence". That ranking *is* the scope of the import model — the guard against over-modelling in Option B's con column.
+- **Negotiate and budget.** "Support HIS C's medication format" is estimated and given a slot in Import's iteration, with a date Core can plan around. Import's own roadmap (a new library version, performance) is budgeted alongside it.
+- **Acceptance tests as the contract, in Import's CI:**
+
+```ts
+// import/acceptance/core-contract.test.ts — written *with* the Core team, runs in *Import's* CI.
+// Core is the customer; these are the properties Core relies on.
+describe('imported patient file', () => {
+  test('every episode has an ICPC code or an explicit "uncoded" marker', () => {
+    const file = importFixture('his-b/patient-0042.edi');
+    expect(file.episodes.every(e => e.icpc !== undefined || e.isUncoded)).toBe(true);
+  });
+
+  test('nothing is dropped silently: skipped lines appear as warnings', () => {
+    const file = importFixture('his-a/malformed-journal-line.edi');
+    expect(file.warnings).toContainEqual(expect.objectContaining({ kind: 'UNPARSEABLE_JOURNAL_LINE' }));
+  });
+});
+```
+
+Import can now rewrite the translator, swap the parsing library, or add a dialect without fear: if these pass, Core is fine. And Core has a place — planning, not a Slack thread — to ask for more.
+
+### How the book helps, in one table
+
+| Complexity we hit | Pattern / chapter | What it tells us to do |
+| :--- | :--- | :--- |
+| "Library or own model?" feels like one decision | Context Map (§6) | Draw all the models first: HIS dialects, standard, library, Import, Core. It's several relationships, not one. |
+| Same word, different meaning per HIS | Bounded Context, false cognates (§6) | Define *our* `Episode`; map each dialect to it; write the mismatch down. |
+| Where to conform, where to translate | Conformist vs. ACL; *protect the core* (§6) | Conform on syntax (peripheral), translate on semantics (core). |
+| Old records break "new data" rules | Factory reconstitution (§5) | Import via `reconstitute`, lenient on business-action rules, strict on structure. |
+| One transaction for a whole file? | Aggregate boundary (§5), Application layer (§4) | Several roots; the import is a unit of work; name the reject-or-warn rule as an `ImportPolicy`. |
+| Unmappable data | Don't quietly change data (§3); throw-vs-`Result` | Return a `Result` with `ImportWarning`s; never render `undefined` and move on. |
+| ICPC / ATC tables needed on both sides | Shared Kernel (§6) | Share the code Value Objects, and nothing else. |
+| What should the import model contain? | Customer/Supplier (§6) | Core ranks its needs in Import's planning; that ranking is the model's scope. |
+| How does Import change safely? | Customer/Supplier acceptance tests; Continuous Integration (§6) | Core's expectations as tests in Import's CI; per-HIS fixtures as the stand-in for tests we can't put in the vendor's CI. |
+
+→ **Ousterhout:** the translator is a *deep module* (§5) — `toDomain(msg)` is a one-method interface over all of EDIFACT's ugliness — and `HisDialect` is *designing for change* (§8). Option A is *tactical programming* (§3): fast now, and every screen pays interest later. **Beck:** `DtmQualifier.BirthDate` over `'329'` is *Names Reveal Purpose*; the acceptance tests are *communication* between two teams made executable.
+
+---
+
 ## Correlations at a Glance
 
 | Evans — *Domain-Driven Design* (Ch 1–4, 6, 14) | Beck — *Implementation Patterns* | Ousterhout — *A Philosophy of Software Design* |
@@ -718,9 +950,11 @@ A few rules of thumb Evans gives for picking among these:
 | Bounded Context (one model, one meaning per term) | Names Reveal Purpose (relative to a context) | §5 Information Hiding at subsystem scale; §1.1 leakage between contexts |
 | Continuous Integration (code *and* concepts) | The three values reinforce each other | §4 Continuous Refinement |
 | Shared Kernel (keep it small) | — | §2 Wide, shallow interfaces are coupling points |
+| Customer/Supplier (customer in planning; budgeted; acceptance tests run upstream) | Tests as communication | §8 Interface defined from the consumer's side |
 | Conformist / Separate Ways | Don't build for hypothetical futures | §3 Tactical choice, legitimate at the periphery |
 | Anticorruption Layer (Facade + Adapter + Translator) | Isolate Technical Details | §8 DIP; §5 deep module; §1.1 leakage of someone else's design |
 | Open Host Service + Published Language | Code Communicates Intent | §6 Obviousness; general-purpose interface, special cases at the edge |
+| EDI import: conform on syntax, translate on semantics (§7) | Names Reveal Purpose (`DtmQualifier.BirthDate` over `'329'`) | §3 Tactical (Option A) vs. strategic (Option B); §5 translator as deep module; §8 `HisDialect` |
 
 ### The One-Line Synthesis
 
