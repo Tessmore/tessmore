@@ -8,6 +8,10 @@
 	}
 }
 
+www.tessmore.nl {
+	redir https://tessmore.nl{uri} permanent
+}
+
 tessmore.nl {
 	import common
 	root * /srv/www/tessmore.nl
@@ -25,8 +29,11 @@ broekelaar.nl {
 	import common
 	root * /srv/www/broekelaar.nl
 
-	@static file
+	@static file {
+		try_files {path} {path}/index.html
+	}
 	handle @static {
+		rewrite {file_match.relative}
 		file_server
 	}
 	handle {
