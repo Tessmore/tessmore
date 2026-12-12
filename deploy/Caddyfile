@@ -29,6 +29,16 @@ broekelaar.nl {
 	import common
 	root * /srv/www/broekelaar.nl
 
+	# After logging in, WriteFreely sends the writer to / for its editor, so
+	# anyone carrying its session cookie gets WriteFreely there, not the page.
+	@writer {
+		path /
+		header_regexp Cookie (^|;\s*)wfu=
+	}
+	handle @writer {
+		reverse_proxy 127.0.0.1:8080
+	}
+
 	@static file {
 		try_files {path} {path}/index.html
 	}
