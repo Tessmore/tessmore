@@ -154,8 +154,13 @@ if [ "$new_logins" -eq 1 ]; then
     } > "$MEMOS_LOGINS")
     echo "Initial logins written to $MEMOS_LOGINS"
 fi
-install -m 644 "$DEPLOY_DIR/memos-config.json" /etc/memos/config/tessmore.json
-runuser -u memos -- "$MEMOS_HOME/memos" config validate --config-dir /etc/memos/config
+# Applied one file at a time: the limits name the familie account, and Memos
+# refuses them (and would refuse to start) until that account exists.
+systemctl stop memos 2>/dev/null || true
+for file in 10-base.json 20-limits.json; do
+    install -m 644 "$DEPLOY_DIR/memos-config/$file" "/etc/memos/config/$file"
+    runuser -u memos -- "$MEMOS_HOME/memos" config apply --data "$MEMOS_DATA" >/dev/null
+done
 
 install -m 644 "$DEPLOY_DIR/memos.service" /etc/systemd/system/memos.service
 systemctl daemon-reload

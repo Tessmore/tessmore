@@ -86,8 +86,10 @@ Then, logged in as `ouders` at `https://bevalling.broekelaar.nl`:
 How access works:
 
 - Nobody sees anything without logging in, and nobody can sign up.
-- `familie` is a normal account, so whoever has that login can also write
-  memos and comments. Memos has no read-only role.
+- Memos has no read-only role, so `familie` is made read-only with usage
+  limits (`deploy/memos-config/20-limits.json`): no uploads, and at most one
+  memo of one character. It can still add emoji reactions, and it can change
+  its own password and display name; reset those under Settings → Members.
 - A Caddy password in front of the site does not work: Memos uses the same
   browser mechanism for its own login.
 
@@ -115,13 +117,13 @@ How access works:
 | `/etc/caddy/Caddyfile`          | copied from `deploy/Caddyfile`              |
 | `/opt/memos`                    | the Memos program                           |
 | `/var/lib/memos`                | Memos database and photos (`assets/`)       |
-| `/etc/memos/config/`            | copied from `deploy/memos-config.json`      |
+| `/etc/memos/config/`            | copied from `deploy/memos-config/`          |
 | `/etc/memos/secrets/`           | the initial passwords of the two accounts   |
 | `/root/memos-logins.txt`        | the same initial logins, for reading        |
 
-`deploy/memos-config.json` is applied every time Memos starts. What it sets
-(private access, no sign-ups, the site title, the two accounts and their
-roles) cannot be changed in the Memos settings; change the file instead.
+The files in `deploy/memos-config/` are applied on every deploy. What they set
+(private access, no sign-ups, the site title, the usage limits, the two accounts and their
+roles) cannot be changed in the Memos settings; change the files instead.
 Passwords are the exception: they are only sent when an account is first
 created, so a password changed in Memos stays changed.
 

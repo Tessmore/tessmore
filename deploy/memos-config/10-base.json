@@ -14,27 +14,6 @@
           "title": "Broekelaartjes"
         }
       }
-    },
-    {
-      "name": "instance/settings/USAGE_LIMITS",
-      "usageLimitsSetting": {
-        "limits": [
-          {
-            "users": [
-              "users/familie"
-            ],
-            "memoCount": 1,
-            "memoContentBytes": 1,
-            "storageBytes": 1,
-            "uploadBytes": 1
-          },
-          {
-            "allUsers": true,
-            "memoContentBytes": 8192,
-            "uploadBytes": 33554432
-          }
-        ]
-      }
     }
   ],
   "users": [
