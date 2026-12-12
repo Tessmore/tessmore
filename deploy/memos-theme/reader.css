@@ -1,0 +1,119 @@
+/*
+ * Reader view for the shared family login. reader.js puts the class
+ * "bl-reader" on <html> while such an account is signed in; nothing here
+ * applies to the accounts that write.
+ */
+
+html.bl-reader,
+html.bl-reader[data-theme] {
+	--bl-heading: #5b4410;
+	--bl-intro: #8a6a1f;
+	--bl-border: #c9a03a;
+
+	--mu-canvas: #faf6f0;
+	--mu-surface: #fffdf6;
+	--mu-hover: #f3ead6;
+	--mu-line: var(--bl-border);
+	--mu-text: #2a2109;
+	--mu-text-secondary: #7a6a45;
+	--mu-primary: var(--bl-heading);
+	--mu-primary-hover: #463409;
+	--mu-on-primary: #fffdf6;
+	--mu-accent: var(--bl-intro);
+	color-scheme: light;
+}
+
+html.bl-reader body {
+	background: #faf6f0;
+}
+
+/* Intro above the timeline (inserted by reader.js). */
+.bl-intro {
+	display: none;
+}
+
+html.bl-reader .bl-intro {
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+	max-width: 42rem;
+	margin: 0 auto;
+	padding: 3rem 1rem 1.25rem;
+}
+
+.bl-intro h1 {
+	margin: 0 0 0.75rem;
+	font-family: Georgia, "Times New Roman", serif;
+	font-size: 2.5rem;
+	font-weight: 700;
+	line-height: 1.15;
+	color: var(--bl-heading);
+}
+
+.bl-intro p {
+	margin: 0;
+	font-size: 1.1rem;
+	line-height: 1.6;
+	color: var(--bl-intro);
+}
+
+.bl-intro button {
+	margin-top: 0.75rem;
+	padding: 0;
+	border: 0;
+	background: none;
+	font-size: 0.85rem;
+	color: var(--bl-intro);
+	text-decoration: underline;
+	cursor: pointer;
+}
+
+/* No sidebar, no mobile top bar, no composer: only the timeline remains. */
+html.bl-reader #root div:has(> aside),
+html.bl-reader #root main > header,
+html.bl-reader #root main div.group:has(.memo-editor-root) {
+	display: none !important;
+}
+
+html.bl-reader #root,
+html.bl-reader #root > div {
+	min-height: 0;
+}
+
+html.bl-reader #root main {
+	padding-inline-start: 0 !important;
+	padding-bottom: 4rem;
+}
+
+/* Cards. */
+html.bl-reader #root main article {
+	margin-bottom: 0.9rem;
+	padding: 1.1rem 1.4rem 1.2rem;
+	border: 1.5px solid var(--bl-border);
+	border-radius: 14px;
+	background: var(--mu-surface);
+	font-size: 1.05rem;
+}
+
+/* Card header: name on the left, date on the right, no avatar or menus. */
+html.bl-reader #root main article > div:first-child > div:first-child > div {
+	flex: 1;
+	justify-content: space-between;
+}
+
+/* Neither links anywhere a reader should go. */
+html.bl-reader #root main article > div:first-child a {
+	pointer-events: none;
+}
+
+html.bl-reader #root main article > div:first-child a[href^="/?creator"] {
+	font-size: 0.95rem;
+	font-weight: 700;
+	color: var(--bl-heading);
+}
+
+html.bl-reader #root main article > div:first-child a[href^="/?creator"] > span:first-child,
+html.bl-reader #root main article > div:first-child a[href^="/?creator"] + span,
+html.bl-reader #root main article > div:first-child > div:last-child > :not(span) {
+	display: none !important;
+}

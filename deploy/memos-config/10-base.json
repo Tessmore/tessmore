@@ -12,7 +12,9 @@
         "disallowUserRegistration": true,
         "customProfile": {
           "title": "Broekelaartjes"
-        }
+        },
+        "additionalStyle": "${file:/etc/memos/theme/reader.css}",
+        "additionalScript": "${file:/etc/memos/theme/reader.js}"
       }
     }
   ],

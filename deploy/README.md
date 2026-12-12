@@ -90,6 +90,12 @@ How access works:
   limits (`deploy/memos-config/20-limits.json`): no uploads, and at most one
   memo of one character. It can still add emoji reactions, and it can change
   its own password and display name; reset those under Settings → Members.
+- `familie` gets its own reader view (`deploy/memos-theme/`): it always lands
+  on the shared timeline, with no sidebar or composer, an intro text on top
+  and the warm colors. The title, intro text and which accounts count as
+  readers are at the top of `reader.js`; the colors are at the top of
+  `reader.css`. These files depend on how Memos builds its pages, so check
+  the reader view after upgrading Memos.
 - A Caddy password in front of the site does not work: Memos uses the same
   browser mechanism for its own login.
 

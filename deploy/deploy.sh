@@ -157,6 +157,9 @@ fi
 # Applied one file at a time: the limits name the familie account, and Memos
 # refuses them (and would refuse to start) until that account exists.
 systemctl stop memos 2>/dev/null || true
+# The reader view for the family login; the config pulls these two files in.
+install -d -m 755 /etc/memos/theme
+install -m 644 "$DEPLOY_DIR"/memos-theme/reader.css "$DEPLOY_DIR"/memos-theme/reader.js /etc/memos/theme/
 for file in 10-base.json 20-limits.json; do
     install -m 644 "$DEPLOY_DIR/memos-config/$file" "/etc/memos/config/$file"
     runuser -u memos -- "$MEMOS_HOME/memos" config apply --data "$MEMOS_DATA" >/dev/null
