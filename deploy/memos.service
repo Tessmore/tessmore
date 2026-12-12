@@ -1,0 +1,22 @@
+[Unit]
+Description=Memos
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=memos
+Group=memos
+WorkingDirectory=/var/lib/memos
+ExecStart=/opt/memos/memos --data /var/lib/memos --addr 127.0.0.1 --port 5230 --instance-url https://bevalling.broekelaar.nl
+Restart=always
+RestartSec=5
+MemoryHigh=220M
+MemoryMax=320M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/memos
+
+[Install]
+WantedBy=multi-user.target

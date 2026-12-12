@@ -1,0 +1,66 @@
+{
+  "instanceSettings": [
+    {
+      "name": "instance/settings/ACCESS",
+      "accessSetting": {
+        "accessMode": "INSTANCE_ACCESS_MODE_PRIVATE"
+      }
+    },
+    {
+      "name": "instance/settings/GENERAL",
+      "generalSetting": {
+        "disallowUserRegistration": true,
+        "customProfile": {
+          "title": "Broekelaartjes"
+        }
+      }
+    },
+    {
+      "name": "instance/settings/USAGE_LIMITS",
+      "usageLimitsSetting": {
+        "limits": [
+          {
+            "users": [
+              "users/familie"
+            ],
+            "memoCount": 1,
+            "memoContentBytes": 1,
+            "storageBytes": 1,
+            "uploadBytes": 1
+          },
+          {
+            "allUsers": true,
+            "memoContentBytes": 8192,
+            "uploadBytes": 33554432
+          }
+        ]
+      }
+    }
+  ],
+  "users": [
+    {
+      "name": "users/ouders",
+      "username": "ouders",
+      "role": "ADMIN",
+      "password": "${file:/etc/memos/secrets/ouders}"
+    },
+    {
+      "name": "users/familie",
+      "username": "familie",
+      "role": "USER",
+      "password": "${file:/etc/memos/secrets/familie}"
+    }
+  ],
+  "lifecycle": [
+    {
+      "resource": "users/ouders",
+      "preventDestroy": true,
+      "writeOnlyVersion": 1
+    },
+    {
+      "resource": "users/familie",
+      "preventDestroy": true,
+      "writeOnlyVersion": 1
+    }
+  ]
+}

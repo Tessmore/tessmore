@@ -4,17 +4,14 @@
 #   sudo bash deploy/deploy.sh
 #
 # Serves website/ on tessmore.nl, broekelaar.nl/ on broekelaar.nl, and runs
-# WriteFreely behind Caddy so the blog lives at broekelaar.nl/bevalling/.
+# Memos behind Caddy as the family live blog on bevalling.broekelaar.nl.
 set -euo pipefail
 
-WF_VERSION="0.17.3"
-WF_SHA256="207d1e4b7f8629c6b45c1da00b37ada910e28f1331ecce60dd82cb2ec78cf8b1"
-# WriteFreely gives a user's first blog the username as its address, so this
-# name is what puts the blog at broekelaar.nl/bevalling/.
-WF_ADMIN_USER="bevalling"
-WF_HOME=/opt/writefreely
-WF_DATA=/var/lib/writefreely
-WF_CREDENTIALS=/root/writefreely-admin.txt
+MEMOS_VERSION="26.11.3"
+MEMOS_SHA256="971f68a2ecd5ab97a42d058deec8b2e91a52eb43de7d3128b16b7b04fa5b5590"
+MEMOS_HOME=/opt/memos
+MEMOS_DATA=/var/lib/memos
+MEMOS_LOGINS=/root/memos-logins.txt
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEPLOY_DIR="$REPO_DIR/deploy"
@@ -117,64 +114,75 @@ ufw allow 443/tcp >/dev/null
 ufw allow 443/udp >/dev/null
 ufw --force enable >/dev/null
 
-# ------------------------------------------------------------- writefreely
-step "WriteFreely $WF_VERSION"
-id writefreely >/dev/null 2>&1 \
-    || useradd --system --home-dir "$WF_DATA" --shell /usr/sbin/nologin writefreely
-install -d -o writefreely -g writefreely -m 750 "$WF_DATA" "$WF_DATA/keys"
+# ------------------------------------------------------------------- memos
+step "Memos $MEMOS_VERSION"
+id memos >/dev/null 2>&1 \
+    || useradd --system --home-dir "$MEMOS_DATA" --shell /usr/sbin/nologin memos
+install -d -o memos -g memos -m 750 "$MEMOS_DATA"
 
-wf_upgraded=0
-if [ "$(cat "$WF_HOME/VERSION" 2>/dev/null || true)" != "$WF_VERSION" ]; then
+if [ "$(cat "$MEMOS_HOME/VERSION" 2>/dev/null || true)" != "$MEMOS_VERSION" ]; then
     tmp="$(mktemp -d)"
-    curl -fsSL -o "$tmp/wf.tar.gz" \
-        "https://github.com/writefreely/writefreely/releases/download/v${WF_VERSION}/writefreely_${WF_VERSION}_linux_amd64.tar.gz"
-    echo "$WF_SHA256  $tmp/wf.tar.gz" | sha256sum -c -
-    tar -xzf "$tmp/wf.tar.gz" -C "$tmp"
-    systemctl stop writefreely 2>/dev/null || true
-    install -d "$WF_HOME"
-    rsync -a --delete --no-owner --no-group --exclude keys "$tmp/writefreely/" "$WF_HOME/"
-    echo "$WF_VERSION" > "$WF_HOME/VERSION"
+    curl -fsSL -o "$tmp/memos.tar.gz" \
+        "https://github.com/usememos/memos/releases/download/${MEMOS_VERSION}/memos_${MEMOS_VERSION}_linux_amd64.tar.gz"
+    echo "$MEMOS_SHA256  $tmp/memos.tar.gz" | sha256sum -c -
+    tar -xzf "$tmp/memos.tar.gz" -C "$tmp"
+    systemctl stop memos 2>/dev/null || true
+    install -d "$MEMOS_HOME"
+    install -m 755 "$tmp/memos" "$MEMOS_HOME/memos"
+    echo "$MEMOS_VERSION" > "$MEMOS_HOME/VERSION"
     rm -rf "$tmp"
-    wf_upgraded=1
 fi
 
-# The config is only seeded once, so changes made in the admin panel survive.
-[ -f "$WF_DATA/config.ini" ] \
-    || install -o writefreely -g writefreely -m 640 "$DEPLOY_DIR/writefreely.ini" "$WF_DATA/config.ini"
-
-wf() {
-    (cd "$WF_DATA" && runuser -u writefreely -- "$WF_HOME/writefreely" -c "$WF_DATA/config.ini" "$@")
-}
-
-[ -n "$(ls -A "$WF_DATA/keys")" ] || wf keys generate
-
-if [ ! -f "$WF_DATA/writefreely.db" ]; then
-    wf db init
-    password="$(openssl rand -hex 12)"
-    wf user create --admin "$WF_ADMIN_USER:$password"
-    (umask 077; printf 'url: https://broekelaar.nl/login\nusername: %s\npassword: %s\n' \
-        "$WF_ADMIN_USER" "$password" > "$WF_CREDENTIALS")
-    echo "Admin login written to $WF_CREDENTIALS"
-elif [ "$wf_upgraded" -eq 1 ]; then
-    wf db migrate
+# Memos applies /etc/memos/config at startup: private instance, no sign-ups,
+# and the two accounts. Passwords are only sent when an account is created, so
+# changing one in the Memos settings sticks.
+install -d -m 755 /etc/memos /etc/memos/config
+install -d -o root -g memos -m 750 /etc/memos/secrets
+new_logins=0
+for account in ouders familie; do
+    if [ ! -f "/etc/memos/secrets/$account" ]; then
+        (umask 027; openssl rand -hex 8 > "/etc/memos/secrets/$account")
+        chgrp memos "/etc/memos/secrets/$account"
+        new_logins=1
+    fi
+done
+if [ "$new_logins" -eq 1 ]; then
+    (umask 077; {
+        echo "url: https://bevalling.broekelaar.nl"
+        echo "ouders (writes posts, admin): $(cat /etc/memos/secrets/ouders)"
+        echo "familie (shared reader login): $(cat /etc/memos/secrets/familie)"
+    } > "$MEMOS_LOGINS")
+    echo "Initial logins written to $MEMOS_LOGINS"
 fi
+install -m 644 "$DEPLOY_DIR/memos-config.json" /etc/memos/config/tessmore.json
+runuser -u memos -- "$MEMOS_HOME/memos" config validate --config-dir /etc/memos/config
 
-install -m 644 "$DEPLOY_DIR/writefreely.service" /etc/systemd/system/writefreely.service
+install -m 644 "$DEPLOY_DIR/memos.service" /etc/systemd/system/memos.service
 systemctl daemon-reload
-systemctl enable -q writefreely
-systemctl restart writefreely
+systemctl enable -q memos
+systemctl restart memos
 
-cat > /etc/cron.daily/writefreely-backup <<EOF
+cat > /etc/cron.daily/memos-backup <<EOF
 #!/bin/sh
-# Keep a week of consistent database snapshots next to a copy of the keys.
+# Keep a week of consistent database snapshots. Photos live in
+# $MEMOS_DATA/assets and are not copied here: that would double their disk use.
 set -e
-dir=/var/backups/writefreely
+dir=/var/backups/memos
 install -d -m 700 "\$dir"
-sqlite3 "$WF_DATA/writefreely.db" ".backup '\$dir/writefreely-\$(date +%F).db'"
-cp -a "$WF_DATA/keys" "$WF_DATA/config.ini" "\$dir/"
-find "\$dir" -name 'writefreely-*.db' -mtime +7 -delete
+sqlite3 "$MEMOS_DATA/memos_prod.db" ".backup '\$dir/memos-\$(date +%F).db'"
+find "\$dir" -name 'memos-*.db' -mtime +7 -delete
 EOF
-chmod 755 /etc/cron.daily/writefreely-backup
+chmod 755 /etc/cron.daily/memos-backup
+
+# ------------------------------------------------------- retire writefreely
+# The blog moved from WriteFreely to Memos. Remove the program but leave its
+# data in /var/lib/writefreely; delete that by hand once nothing in it matters.
+if [ -e /etc/systemd/system/writefreely.service ]; then
+    step "Retiring WriteFreely"
+    systemctl disable -q --now writefreely 2>/dev/null || true
+    rm -rf /etc/systemd/system/writefreely.service /etc/cron.daily/writefreely-backup /opt/writefreely
+    systemctl daemon-reload
+fi
 
 # ------------------------------------------------------------------- sites
 step "Static sites"
@@ -203,6 +211,6 @@ systemctl reload caddy 2>/dev/null || systemctl restart caddy
 # ------------------------------------------------------------------ report
 step "Status"
 sleep 2
-systemctl is-active caddy writefreely || true
+systemctl is-active caddy memos || true
 free -m | sed -n '1,3p'
 df -h / | sed -n '2p'

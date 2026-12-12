@@ -22,30 +22,15 @@ www.broekelaar.nl {
 	redir https://broekelaar.nl{uri} permanent
 }
 
-# WriteFreely cannot run under a sub-path, so it owns the whole domain and the
-# blog's address is simply its alias (/bevalling/). Files that exist in the
-# static folder win; every other request goes to WriteFreely.
 broekelaar.nl {
 	import common
 	root * /srv/www/broekelaar.nl
+	redir /bevalling* https://bevalling.broekelaar.nl
+	file_server
+}
 
-	# WriteFreely sends a writer to / after login, which here is the static
-	# page. It has no setting for this, so point that redirect at its editor.
-	@login path /auth/login
-	handle @login {
-		reverse_proxy 127.0.0.1:8080 {
-			header_down Location ^/$ /new
-		}
-	}
-
-	@static file {
-		try_files {path} {path}/index.html
-	}
-	handle @static {
-		rewrite {file_match.relative}
-		file_server
-	}
-	handle {
-		reverse_proxy 127.0.0.1:8080
-	}
+# The family live blog (Memos).
+bevalling.broekelaar.nl {
+	import common
+	reverse_proxy 127.0.0.1:5230
 }
